@@ -130,6 +130,8 @@ main_checks() {
   check "a global tool runs from zsh (clean PATH, zshenv only)" \
     'env PATH=/usr/local/bin:/usr/bin:/bin zsh -c "cd / && dotnet ef --version"'
   check "a global tool runs from a bash login shell (profile.d)" 'bash -lc "cd / && dotnet ef --version"'
+  check "the agent context names the SDK list and the feed, CLAUDE.md names the kit" \
+    'grep -q "dotnet --list-sdks" ~/.claude/kits-agent-context/sbx-kit-dotnet.md && grep -q "sbx-kit-dotnet" ~/.claude/CLAUDE.md'
   # before the push, which must be blocked
   policy_check api.nuget.org:443
   check "a push to nuget.org fails at the proxy" \

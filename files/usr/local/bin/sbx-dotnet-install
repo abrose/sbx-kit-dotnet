@@ -13,6 +13,7 @@ meta_url=https://$meta_host/dotnet/release-metadata/releases-index.json
 root=/opt/dotnet
 log_file=/var/log/sbx-dotnet.log
 tmp=
+newest=
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$log_file" >&2; }
 
@@ -137,14 +138,24 @@ install_sdk() {
     die "smoke test failed for $sdk: $(tail -1 <<<"$out")"
   mkdir -p "$root/sdk"
   merge "$x"
-  # the first SDK brings the muxer (Task 3 makes it the newest)
-  if [ ! -e "$root/dotnet" ]; then
-    cp -a "$x/dotnet" "$x/LICENSE.txt" "$x/ThirdPartyNotices.txt" "$root/"
-  fi
   # the marker of a complete SDK, last
   mv "$x/sdk/$sdk" "$root/sdk/$sdk"
   log "installed sdk $sdk"
-  rm -rf "$work"
+  # the newest SDK keeps its extract dir: install_muxer copies the muxer from it
+  [ "$sdk" = "$newest" ] || rm -rf "$work"
+}
+
+# install_muxer: the muxer files of the newest SDK of the list, when that SDK was downloaded in this run. A kept
+# newest SDK has its muxer in place from the run that installed it. Each file is copied to a temp name in the root and
+# renamed onto the final name, so a kill never leaves a partial file.
+install_muxer() {
+  local x=$tmp/$newest/x f
+  [ -d "$x" ] || return 0
+  for f in dotnet LICENSE.txt ThirdPartyNotices.txt; do
+    cp -a "$x/$f" "$root/.$f.sbx-new"
+    mv -f "$root/.$f.sbx-new" "$root/$f"
+  done
+  log "muxer from sdk $newest"
 }
 
 install_icu
@@ -177,10 +188,13 @@ for entry in "${entries[@]}"; do
   hashes+=("$hash")
 done
 
+newest=$(printf '%s\n' "${sdks[@]}" | sort -V | tail -1)
+
 mkdir -p "$root"
 for i in "${!sdks[@]}"; do
   install_sdk "${sdks[$i]}" "${urls[$i]}" "${hashes[$i]}"
 done
+install_muxer
 
 [ -x "$root/dotnet" ] || die "$root/dotnet is missing"
 ln -sfn "$root/dotnet" /usr/local/bin/dotnet

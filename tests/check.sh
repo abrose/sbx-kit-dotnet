@@ -95,7 +95,7 @@ policy_check() {
   fi
 }
 
-# main: the SDK 10.0, ICU, the checked sha512, no invariant mode, a test solution and a web app from nuget.org
+# main: the SDKs 10.0 and 8.0.428, ICU, the checked sha512, no invariant mode, a test solution and a web app from nuget.org
 main_checks() {
   check "dotnet runs a 10.0 SDK" 'dotnet --version | grep -q "^10\.0\."'
   check "DOTNET_ROOT is /opt/dotnet" '[ "$DOTNET_ROOT" = /opt/dotnet ]'
@@ -110,6 +110,13 @@ main_checks() {
      for i in $(seq 1 40); do curl -s --noproxy "*" http://127.0.0.1:18080/ | grep -q probe && kill $p && exit 0; sleep 0.5; done; kill $p; exit 1)'
   check "the telemetry opt-out and the revocation mode are set" \
     '[ "$DOTNET_CLI_TELEMETRY_OPTOUT" = 1 ] && [ "$NUGET_CERT_REVOCATION_MODE" = offline ]'
+  check "exactly one 10.0 and one 8.0 SDK" \
+    '[ "$(dotnet --list-sdks | grep -c "^10\.0\.")" -eq 1 ] && dotnet --list-sdks | grep -q "^8\.0\.428 "'
+  check "the newest SDK is the default" 'cd / && dotnet --version | grep -q "^10\.0\."'
+  check "global.json picks 8.0.428" 'cd legacy && [ "$(dotnet --version)" = 8.0.428 ]'
+  check "the muxer is the 10.0 host" 'dotnet --info | grep -A1 "^Host:" | grep -q "Version: *10\.0\."'
+  check "the muxer file is the 10.0 one" 'grep -q "muxer from sdk 10\.0\." /var/log/sbx-dotnet.log'
+  check "the EOL channel is logged" 'grep -q "warning: 8.0 is eol" /var/log/sbx-dotnet.log'
   # before the push, which must be blocked
   policy_check api.nuget.org:443
   check "a push to nuget.org fails at the proxy" \

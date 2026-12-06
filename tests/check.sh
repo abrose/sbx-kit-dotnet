@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The kit in a real sandbox. Usage: tests/check.sh [main | boot]
-#   main  check-dotnet: .NET SDK 10.0 and ICU from the release metadata
+#   main  check-dotnet: .NET SDKs and ICU from the release metadata, repeat runs, a template, failing creates
 # The single-quoted check commands expand in the sandbox's shell, in the workspace, not here.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -129,6 +129,56 @@ main_checks() {
   policy_check api.nuget.org:443
   check "a push to nuget.org fails at the proxy" \
     '[ "$(curl -s -o /dev/null -w "%{http_code}" -X PUT https://api.nuget.org/v3/index.json)" = 403 ]'
+
+  # every start runs the hook again
+  for round in 1 2; do
+    sbx stop "$name" >>"$log" 2>&1
+    check "stop and start $round: dotnet, DOTNET_ROOT and the zshenv line intact" \
+      'dotnet --version | grep -q "^10\.0\." && [ "$DOTNET_ROOT" = /opt/dotnet ] &&
+       [ "$(grep -c "sbx-kit-dotnet: managed" /etc/zsh/zshenv)" -eq 1 ]'
+  done
+
+  # A sandbox from a template keeps the VM disk and runs the install hook again, with the install rules open: it
+  # must find its SDKs and ICU, download nothing, prune what the shorter list leaves out, and clear a killed run's
+  # temp dir. The list has a duplicate entry: one SDK is left.
+  check "a killed run's temp dir is there" 'sudo mkdir /opt/.sbx-dotnet.stale'
+  n=$(count "sha512 ok")
+  sbx stop "$name" >>"$log" 2>&1
+  mac "the sandbox is saved as a template" sbx template save "$name" "$template"
+  remove_sandbox
+  kit_args=(--kit-arg "sdkVersions=10.0,10.0")
+  extra_files=("$repo/tests/from-template.yaml")
+  create
+  check "the template run downloads nothing and keeps ICU and 10.0" \
+    "[ \"\$(grep -c 'sha512 ok' /var/log/sbx-dotnet.log)\" -eq $n ] && grep -q 'kept icu libicu' /var/log/sbx-dotnet.log && grep -q 'kept sdk 10\.0\.' /var/log/sbx-dotnet.log"
+  check "8.0.428 is pruned and one SDK is left" \
+    'grep -q "pruned sdk 8.0.428" /var/log/sbx-dotnet.log && [ "$(dotnet --list-sdks | wc -l)" -eq 1 ] && ! dotnet --list-runtimes | grep -q " 8\.0\."'
+  check "the stale temp dir is gone" '! ls -d /opt/.sbx-dotnet.* 2>/dev/null'
+  check "the zshenv line is still there once" '[ "$(grep -c "sbx-kit-dotnet: managed" /etc/zsh/zshenv)" -eq 1 ]'
+  remove_sandbox
+  kit_args=()
+  extra_files=()
+  mac "the template is removed" sbx template rm --force "$template"
+
+  # a version older than the kit supports, and one the release metadata does not have
+  bad_create sdkVersions=7.0 "7.0 is older than 8.0"
+  bad_create sdkVersions=10.0.999 "no SDK for 10.0.999"
+}
+
+# count <text>: how often the install log of the sandbox holds the text
+count() { sbx exec "$name" sh -c "grep -c '$1' /var/log/sbx-dotnet.log || true" 2>>"$log" | tr -d '[:space:]'; }
+
+# bad_create <kit arg> <text>: a create of check-dotnet-bad with the arg must fail, and its output must hold the text
+bad_create() {
+  local bad
+  if bad=$(sbx env create --force --no-input --name check-dotnet-bad --kit-arg "$1" "$env_file" 2>&1); then
+    fail "a create with $1 fails"
+  else
+    pass "a create with $1 fails"
+  fi
+  printf '%s\n' "$bad" >>"$log"
+  mac "its output says: $2" grep -qF "$2" <<<"$bad"
+  sbx env rm --force --no-input --name check-dotnet-bad "$env_file" >>"$log" 2>&1 || true
 }
 
 mac "the kit is valid" sbx kit validate "$repo"

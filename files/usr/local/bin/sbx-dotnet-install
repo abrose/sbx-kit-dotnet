@@ -97,25 +97,41 @@ resolve() {
   [[ $hash =~ ^[0-9a-f]{128}$ ]] || die "no sha512 for $sdk, not installed"
 }
 
-# merge <extract dir>: every versioned folder of the SDK's host, runtimes, packs, templates and manifests that
-# /opt/dotnet lacks. Nothing is overwritten. The folders move, not copy: one rename each, on the same file system.
-merge() {
-  local x=$1 p rel src dest
+# versioned_paths <extract dir>: one path per line, relative to the root, for every versioned folder of the SDK's
+# host, runtimes, packs, templates and manifests.
+versioned_paths() {
+  local x=$1 p src
   for p in "$x/host/fxr" "$x/templates" "$x/sdk-manifests" "$x"/shared/* "$x"/packs/*; do
     [ -d "$p" ] || continue
-    rel=${p#"$x"/}
-    mkdir -p "$root/$rel"
     for src in "$p"/*; do
       [ -d "$src" ] || continue
-      dest=$root/$rel/${src##*/}
-      [ -e "$dest" ] || mv "$src" "$dest"
+      printf '%s\n' "${src#"$x"/}"
     done
   done
 }
 
+# merge <extract dir> <paths>: every listed folder that /opt/dotnet lacks. Nothing is overwritten. The folders
+# move, not copy: one rename each, on the same file system.
+merge() {
+  local x=$1 rel dest
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    dest=$root/$rel
+    mkdir -p "${dest%/*}"
+    [ -e "$dest" ] || mv "$x/$rel" "$dest"
+  done <<<"$2"
+}
+
+# record_sdk <sdk> <paths>: the record of the versioned paths the SDK's archive brings, for the prune. Written to a
+# temp name and renamed, so a kill never leaves a partial record. The record's name must not match the temp name.
+record_sdk() {
+  printf '%s\n' "$2" >"$root/.sbx-new.sdk-$1"
+  mv -f "$root/.sbx-new.sdk-$1" "$root/.sbx-sdk-$1"
+}
+
 # install_sdk <sdk> <url> <sha512>
 install_sdk() {
-  local sdk=$1 url=$2 want=$3 work got x out
+  local sdk=$1 url=$2 want=$3 work got x out paths
   if [ -d "$root/sdk/$sdk" ]; then
     log "kept sdk $sdk"
     return
@@ -137,10 +153,14 @@ install_sdk() {
   out=$(cd / && DOTNET_ROOT=$x DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 "$x/dotnet" --info 2>&1) ||
     die "smoke test failed for $sdk: $(tail -1 <<<"$out")"
   mkdir -p "$root/sdk"
-  merge "$x"
+  # listed before the merge, which moves the folders out of the extract dir
+  paths=$(versioned_paths "$x")
+  merge "$x" "$paths"
   # the muxer of the newest SDK, before the marker: a kill in between re-runs the SDK, so the marker means
   # "complete, including the muxer". A kept newest SDK has its muxer in place from the run that installed it.
   [ "$sdk" != "$newest" ] || install_muxer "$x" "$sdk"
+  # the record before the marker: a marker without its record would hide the SDK's paths from a later prune
+  record_sdk "$sdk" "$paths"
   # the marker of a complete SDK, last
   mv "$x/sdk/$sdk" "$root/sdk/$sdk"
   log "installed sdk $sdk"
@@ -156,6 +176,34 @@ install_muxer() {
     mv -f "$root/.$f.sbx-new" "$root/$f"
   done
   log "muxer from sdk $2"
+}
+
+# prune <sdk>...: removes every SDK that is not in the list, with its record, then each path of its record that no
+# record of a listed SDK names (two SDKs can share a runtime). Order, for a kill: the marker first, the record last.
+# A run that is killed in between sees the record of an SDK that is not listed and finishes the work; if the SDK is
+# listed again, it has no marker and is installed again. An SDK without a record (installed by an older kit
+# version) loses its marker only, and blocks no path.
+prune() {
+  local f v p live gone
+  live=$(for v in "$@"; do [ ! -f "$root/.sbx-sdk-$v" ] || cat "$root/.sbx-sdk-$v"; done)
+  gone=$(for f in "$root"/sdk/* "$root"/.sbx-sdk-*; do
+    [ -e "$f" ] || continue
+    v=${f##*/}
+    printf '%s\n' "${v#.sbx-sdk-}"
+  done | sort -u)
+  while IFS= read -r v; do
+    [ -n "$v" ] || continue
+    case " $* " in *" $v "*) continue ;; esac
+    rm -rf "${root:?}/sdk/$v"
+    if [ -f "$root/.sbx-sdk-$v" ]; then
+      while IFS= read -r p; do
+        case $p in '' | /* | *..*) continue ;; esac
+        grep -qxF -- "$p" <<<"$live" || rm -rf "${root:?}/$p"
+      done <"$root/.sbx-sdk-$v"
+      rm -f "$root/.sbx-sdk-$v"
+    fi
+    log "pruned sdk $v"
+  done <<<"$gone"
 }
 
 install_icu
@@ -194,6 +242,8 @@ mkdir -p "$root"
 for i in "${!sdks[@]}"; do
   install_sdk "${sdks[$i]}" "${urls[$i]}" "${hashes[$i]}"
 done
+# only after every install of the run succeeded
+prune "${sdks[@]}"
 
 [ -x "$root/dotnet" ] || die "$root/dotnet is missing"
 ln -sfn "$root/dotnet" /usr/local/bin/dotnet

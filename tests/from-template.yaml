@@ -1,0 +1,4 @@
+# Merged over sbxenv.yaml: a sandbox from the template that tests/check.sh saves.
+sandboxOptions:
+  template: check-dotnet:tpl
+  pullPolicy: never

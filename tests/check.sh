@@ -120,8 +120,11 @@ main_checks() {
   check "a local tool runs" 'dotnet tool restore && dotnet ef --version | grep -q "^10\.0\."'
   check "the PATH line is in zshenv once and in profile.d" \
     '[ "$(grep -c "sbx-kit-dotnet: managed" /etc/zsh/zshenv)" -eq 1 ] && grep -q "sbx-kit-dotnet: managed" /etc/profile.d/sbx-dotnet.sh'
-  check "a global tool runs from zsh and a bash login shell" \
-    'dotnet tool update -g dotnet-ef --version "10.*" && zsh -c "cd / && dotnet ef --version" && bash -lc "cd / && dotnet ef --version"'
+  check "a global tool installs" 'dotnet tool update -g dotnet-ef --version "10.*"'
+  # the exec PATH has no .dotnet/tools; the clean PATH keeps even a leaked entry out, so only zshenv can supply it
+  check "a global tool runs from zsh (clean PATH, zshenv only)" \
+    'env PATH=/usr/local/bin:/usr/bin:/bin zsh -c "cd / && dotnet ef --version"'
+  check "a global tool runs from a bash login shell (profile.d)" 'bash -lc "cd / && dotnet ef --version"'
   # before the push, which must be blocked
   policy_check api.nuget.org:443
   check "a push to nuget.org fails at the proxy" \

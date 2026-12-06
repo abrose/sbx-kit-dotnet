@@ -42,3 +42,8 @@ capabilities:
             methods: [GET, HEAD]
           - hosts: [deb.debian.org, dhi.io]               # ICU from the apt sources of the base image
             methods: [GET, HEAD]
+      # Every NuGet restore. Reads only: a push needs PUT and gets 403 from the proxy.
+      runtime:
+        allow:
+          - hosts: [api.nuget.org]
+            methods: [GET, HEAD]

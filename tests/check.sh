@@ -73,7 +73,29 @@ create() {
   fi
 }
 
-# main: the SDK 10.0, ICU, the checked sha512, no invariant mode
+# policy_check <host:port>: the policy log of this run allowed the host, and blocked nothing beyond the known
+# harmless ones. The Claude kit's apt refresh is blocked in every sandbox (plain HTTP, and with sbx v0.55.0 its SRV
+# lookup of the proxy); every other blocked host is a finding.
+policy_check() {
+  local policy blocked
+  policy=$(sbx policy log "$name" --json --limit 0 2>>"$log" || true)
+  if jq -e --arg since "$since" --arg host "$1" \
+    '[.allowed[]? | select(.last_seen[0:19] >= $since) | .host] | index($host) != null' <<<"$policy" >/dev/null 2>&1; then
+    pass "the policy log of this run allowed $1"
+  else
+    fail "the policy log of this run allowed $1"
+  fi
+  blocked=$(jq -r --arg since "$since" '[.blocked[]? | select(.last_seen[0:19] >= $since) | .host
+    | select(. != "deb.debian.org:80" and . != "dhi.io:80" and . != "_http._tcp.gateway.docker.internal")] | unique
+    | join(" ")' <<<"$policy" 2>>"$log" || true)
+  if [ -z "$blocked" ]; then
+    pass "the network policy blocks nothing the kit needs"
+  else
+    fail "the network policy blocks: $blocked"
+  fi
+}
+
+# main: the SDK 10.0, ICU, the checked sha512, no invariant mode, a test solution and a web app from nuget.org
 main_checks() {
   check "dotnet runs a 10.0 SDK" 'dotnet --version | grep -q "^10\.0\."'
   check "DOTNET_ROOT is /opt/dotnet" '[ "$DOTNET_ROOT" = /opt/dotnet ]'
@@ -82,9 +104,21 @@ main_checks() {
   check "the log has a checked sha512" 'grep -q "sha512 ok 10\.0\." /var/log/sbx-dotnet.log'
   check "dotnet runs without the invariant mode" \
     '[ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-}" ] && dotnet --info >/dev/null'
+  check "dotnet test passes (restore from nuget.org, de-DE through ICU)" 'dotnet test Probe.slnx'
+  check "the web app answers on a port" \
+    'dotnet build -o /tmp/web Probe.Web >/dev/null && (ASPNETCORE_URLS=http://127.0.0.1:18080 dotnet /tmp/web/Probe.Web.dll & p=$!;
+     for i in $(seq 1 40); do curl -s --noproxy "*" http://127.0.0.1:18080/ | grep -q probe && kill $p && exit 0; sleep 0.5; done; kill $p; exit 1)'
+  check "the telemetry opt-out and the revocation mode are set" \
+    '[ "$DOTNET_CLI_TELEMETRY_OPTOUT" = 1 ] && [ "$NUGET_CERT_REVOCATION_MODE" = offline ]'
+  # before the push, which must be blocked
+  policy_check api.nuget.org:443
+  check "a push to nuget.org fails at the proxy" \
+    '[ "$(curl -s -o /dev/null -w "%{http_code}" -X PUT https://api.nuget.org/v3/index.json)" = 403 ]'
 }
 
 mac "the kit is valid" sbx kit validate "$repo"
+# sbx keeps the policy log of a removed sandbox under its name: only entries after this create count.
+since=$(date +%Y-%m-%dT%H:%M:%S)
 create
 "${mode}_checks"
 

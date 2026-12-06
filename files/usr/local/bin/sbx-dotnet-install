@@ -2,9 +2,13 @@
 # sbx-dotnet-install <sdkVersions>: the install hook of sbx-kit-dotnet, as root.
 # Installs ICU from the apt archive (the base image has none), then resolves each entry of the comma list through
 # the .NET release metadata, downloads the SDK, checks its sha512 and merges it into /opt/dotnet. An SDK that is
-# already there is kept. Any failure exits non-zero, so the create fails: an SDK of unknown content is never
-# installed.
-set -euo pipefail
+# already there is kept. The newest SDK the hook installs supplies the muxer /opt/dotnet/dotnet. After the installs,
+# it deletes (as root) every SDK of /opt/dotnet that is not in the list, with the folders that no listed SDK brings.
+# Last, it links /usr/local/bin/dotnet and puts ~/.dotnet/tools on PATH in /etc/profile.d/sbx-dotnet.sh and
+# /etc/zsh/zshenv. Any failure exits non-zero with a reason in the log, so the create fails: an SDK of unknown content
+# is never installed.
+set -Eeuo pipefail
+umask 022
 
 versions=${1:?usage: sbx-dotnet-install <sdkVersions>}
 
@@ -22,6 +26,15 @@ die() {
   exit 1
 }
 
+# Any other failure (a full disk during the extract, a failed mv) logs its line. Under set -E the trap also fires in
+# functions and in the subshells of $(...) and pipes; only the main shell logs, where the failure ends the run. A
+# command whose failure is handled (if, ||, !) fires no trap.
+trap '[ "$BASH_SUBSHELL" -gt 0 ] || log "error: line $LINENO: $BASH_COMMAND failed"' ERR
+
+# the curl options of every request: https only and no redirect (F45: every file is on the metadata host), and a
+# stalled transfer times out (curl error 28), which --retry retries
+curl_opts=(-fsSL --proto '=https' --max-redirs 0 --retry 3 --connect-timeout 20)
+
 cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; }
 trap cleanup EXIT
 
@@ -35,8 +48,8 @@ rm -rf /opt/.sbx-dotnet.*
 tmp=$(mktemp -d /opt/.sbx-dotnet.XXXXXX)
 
 # ICU: the base image has none, and dotnet aborts without it. Keep the one that is there, else the newest
-# libicu<N> of the apt archive. The library is looked up on disk: the base image has no /etc/ld.so.cache, so
-# ldconfig -p fails until a package install runs ldconfig.
+# libicu<N> of the apt archive. The library is looked up on disk: the base image has no /etc/ld.so.cache, and an apt
+# install does not create one, so ldconfig -p fails.
 install_icu() {
   local path pkg out
   path=$(find /usr/lib /lib -name 'libicuuc.so.*' -print -quit 2>/dev/null)
@@ -56,9 +69,10 @@ install_icu() {
 }
 
 # resolve <entry>: sets sdk, url and hash of the entry's linux-arm64 SDK tarball. A channel (10.0) takes the
-# latest-sdk of the index; an exact SDK version (10.0.404) needs a release without a pre-release suffix.
+# latest-sdk of the index, an exact SDK version (10.0.404) itself. Either must be a GA version (no pre-release
+# suffix) of a release without one: a channel in its preview phase fails, it never installs a preview as the default.
 resolve() {
-  local entry=$1 channel row phase releases_url exact=false sel host
+  local entry=$1 channel row phase releases_url exact=false sel host runtime
   local a b c
   IFS=. read -r a b c <<<"$entry"
   channel=$a.$b
@@ -75,33 +89,39 @@ resolve() {
     sdk=$(jq -r '.["latest-sdk"] // ""' <<<"$row")
   fi
   [ -n "$sdk" ] || die "no SDK for $entry"
+  [[ $sdk =~ ^[0-9]+\.[0-9]+\.[0-9]{3}$ ]] || die "no GA SDK for $entry ($channel is ${phase:-unknown}, latest $sdk)"
   releases_url=$(jq -r '.["releases.json"] // ""' <<<"$row")
   host=${releases_url#https://}
   host=${host%%/*}
   [ "$host" = "$meta_host" ] || die "the release list of $channel is on $host, not on $meta_host"
   if [ ! -s "$tmp/releases-$channel.json" ]; then
-    curl -fsS --retry 3 -o "$tmp/releases-$channel.json" "$releases_url" ||
+    curl "${curl_opts[@]}" --max-time 120 -o "$tmp/releases-$channel.json" "$releases_url" ||
       die "the release list of $channel is unreachable"
   fi
-  sel=$(jq -c --arg s "$sdk" --argjson exact "$exact" '[.releases[]
-    | select(($exact | not) or (.["release-version"] | contains("-") | not))
+  sel=$(jq -c --arg s "$sdk" '[.releases[]
+    | select((.["release-version"] // "") | contains("-") | not)
     | .sdks[]? | select(.version == $s)
-    | .files[]? | select(.rid == "linux-arm64" and (.name | startswith("dotnet-sdk")) and (.name | endswith(".tar.gz")))
+    | {runtime: (.["runtime-version"] // ""), file: (.files[]?
+      | select(.rid == "linux-arm64" and ((.name // "") | startswith("dotnet-sdk")) and ((.name // "") | endswith(".tar.gz"))))}
     ][0] // empty' "$tmp/releases-$channel.json") || die "the release list of $channel is not JSON"
   [ -n "$sel" ] || die "no SDK for $entry"
-  url=$(jq -r '.url // ""' <<<"$sel")
-  hash=$(jq -r '.hash // ""' <<<"$sel" | tr '[:upper:]' '[:lower:]')
+  url=$(jq -r '.file.url // ""' <<<"$sel")
+  hash=$(jq -r '.file.hash // ""' <<<"$sel" | tr '[:upper:]' '[:lower:]')
+  runtime=$(jq -r '.runtime' <<<"$sel")
   host=${url#https://}
   host=${host%%/*}
   [[ $url == https://$meta_host/* ]] || die "the download of $sdk is on $host, not on $meta_host"
   [[ $hash =~ ^[0-9a-f]{128}$ ]] || die "no sha512 for $sdk, not installed"
+  log "resolved $entry: sdk $sdk, runtime ${runtime:-unknown}"
 }
 
 # versioned_paths <extract dir>: one path per line, relative to the root, for every versioned folder of the SDK's
-# host, runtimes, packs, templates and manifests.
+# host, runtimes, packs, templates and workload manifests. A manifest is versioned one level below its feature band
+# (sdk-manifests/<band>/<id>/<version>): every SDK of a channel brings the same band (10.0.100 for 10.0.1xx to
+# 10.0.4xx), each with the manifest versions of its own release. Microsoft's installers lay them side by side.
 versioned_paths() {
   local x=$1 p src
-  for p in "$x/host/fxr" "$x/templates" "$x/sdk-manifests" "$x"/shared/* "$x"/packs/*; do
+  for p in "$x/host/fxr" "$x/templates" "$x"/sdk-manifests/*/* "$x"/shared/* "$x"/packs/*; do
     [ -d "$p" ] || continue
     for src in "$p"/*; do
       [ -d "$src" ] || continue
@@ -139,7 +159,9 @@ install_sdk() {
   work=$tmp/$sdk
   mkdir -p "$work"
   log "download sdk $sdk from $meta_host"
-  curl -fsSL --retry 3 -o "$work/sdk.tar.gz" "$url" || die "download failed for $sdk"
+  # no --max-time for a tarball of some 200 MB: a transfer slower than 100 KB/s for 60 s counts as stalled
+  curl "${curl_opts[@]}" --speed-limit 102400 --speed-time 60 -o "$work/sdk.tar.gz" "$url" ||
+    die "download failed for $sdk"
   got=$(sha512sum "$work/sdk.tar.gz" | cut -d' ' -f1)
   [ "$got" = "$want" ] || die "sha512 mismatch for $sdk: want $want, got $got"
   log "sha512 ok $sdk"
@@ -155,12 +177,16 @@ install_sdk() {
   mkdir -p "$root/sdk"
   # listed before the merge, which moves the folders out of the extract dir
   paths=$(versioned_paths "$x")
-  merge "$x" "$paths"
-  # the muxer of the newest SDK, before the marker: a kill in between re-runs the SDK, so the marker means
-  # "complete, including the muxer". A kept newest SDK has its muxer in place from the run that installed it.
-  [ "$sdk" != "$newest" ] || install_muxer "$x" "$sdk"
-  # the record before the marker: a marker without its record would hide the SDK's paths from a later prune
+  # The record before the merge: after a kill during the merge, a run whose list no longer has the SDK prunes the
+  # folders it merged (the prune finds an SDK by its marker or its record). A run that lists it again finds no
+  # marker, installs it again and rewrites the record.
   record_sdk "$sdk" "$paths"
+  merge "$x" "$paths"
+  # The muxer and its license files come from the newest SDK the hook installs, as Microsoft's installers do: a newer
+  # muxer runs every older SDK, so a kept newest SDK has its muxer in place from the run that installed it, and a
+  # shorter list keeps it. Before the marker: a kill in between installs the SDK again, so the marker means
+  # "complete, including the muxer".
+  [ "$sdk" != "$newest" ] || install_muxer "$x" "$sdk"
   # the marker of a complete SDK, last
   mv "$x/sdk/$sdk" "$root/sdk/$sdk"
   log "installed sdk $sdk"
@@ -180,18 +206,38 @@ install_muxer() {
 
 # discard <path relative to the root>: one rename into the run's temp dir, which the exit trap (or the next run)
 # deletes. rm -rf of a big folder removes the deepest entries first, so a kill would leave a partial folder under
-# its name; a rename is one step. The relative path under prune/ keeps the names unique.
+# its name; a rename is one step. The relative path under prune/ keeps the names unique. The folders above it that
+# are left empty go too (a manifest band without manifests).
 discard() {
+  local d=$1
   [ -e "${root:?}/$1" ] || return 0
   mkdir -p "$tmp/prune/${1%/*}"
   mv "$root/$1" "$tmp/prune/$1"
+  while [[ $d == */* ]]; do
+    d=${d%/*}
+    rmdir "$root/$d" 2>/dev/null || break
+  done
+}
+
+# in_use <path> <paths>: the path, a folder above it or a folder below it is one of the paths (one per line). A record
+# written before the manifests were versioned per id names the whole band folder; the overlap keeps that folder and
+# the manifests in it while an SDK of the list needs them.
+in_use() {
+  local p=$1 q=$1
+  case $'\n'"$2"$'\n' in *$'\n'"$p"$'\n'* | *$'\n'"$p"/*) return 0 ;; esac
+  while [[ $q == */* ]]; do
+    q=${q%/*}
+    case $'\n'"$2"$'\n' in *$'\n'"$q"$'\n'*) return 0 ;; esac
+  done
+  return 1
 }
 
 # prune <sdk>...: removes every SDK that is not in the list, with its record, then each path of its record that no
-# record of a listed SDK names (two SDKs can share a runtime). Order, for a kill: the marker first, the record last.
-# A run that is killed in between sees the record of an SDK that is not listed and finishes the work; if the SDK is
-# listed again, it has no marker and is installed again. An SDK without a record (installed by an older kit
-# version) loses its marker only, and blocks no path.
+# record of a listed SDK uses (two SDKs can share a runtime or a manifest). Order, for a kill: the marker first, the
+# record last. A run that is killed in between sees the record of an SDK that is not listed and finishes the work; if
+# the SDK is listed again, it has no marker and is installed again. A record without a marker (a kill during the
+# install) is pruned the same way. An SDK without a record (installed by an older kit version) loses its marker only,
+# and blocks no path.
 prune() {
   local f v p live gone
   live=$(for v in "$@"; do [ ! -f "$root/.sbx-sdk-$v" ] || cat "$root/.sbx-sdk-$v"; done)
@@ -207,7 +253,7 @@ prune() {
     if [ -f "$root/.sbx-sdk-$v" ]; then
       while IFS= read -r p; do
         case $p in '' | /* | *..*) continue ;; esac
-        grep -qxF -- "$p" <<<"$live" || discard "$p"
+        in_use "$p" "$live" || discard "$p"
       done <"$root/.sbx-sdk-$v"
       rm -f "$root/.sbx-sdk-$v"
     fi
@@ -230,7 +276,7 @@ for entry in "${listed[@]}"; do
   esac
 done
 
-index=$(curl -fsS --retry 3 "$meta_url") || die "the release index is unreachable"
+index=$(curl "${curl_opts[@]}" --max-time 120 "$meta_url") || die "the release index is unreachable"
 sdk=
 url=
 hash=

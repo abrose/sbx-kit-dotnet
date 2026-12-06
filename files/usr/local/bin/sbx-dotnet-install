@@ -198,3 +198,17 @@ done
 [ -x "$root/dotnet" ] || die "$root/dotnet is missing"
 ln -sfn "$root/dotnet" /usr/local/bin/dotnet
 log "dotnet -> $root/dotnet"
+
+# global tools: ~/.dotnet/tools on PATH. Every zsh reads /etc/zsh/zshenv (the agent's shell), a bash login shell reads
+# /etc/profile.d. The line holds $HOME unexpanded: each shell expands it for its own user. The zshenv line is added
+# once, whatever the number of runs.
+# shellcheck disable=SC2016
+path_line='export PATH="$PATH:$HOME/.dotnet/tools" # sbx-kit-dotnet: managed'
+printf '%s\n' "$path_line" >/etc/profile.d/sbx-dotnet.sh
+chmod 0644 /etc/profile.d/sbx-dotnet.sh
+mkdir -p /etc/zsh
+touch /etc/zsh/zshenv
+if ! grep -qF 'sbx-kit-dotnet: managed' /etc/zsh/zshenv; then
+  printf '%s\n' "$path_line" >>/etc/zsh/zshenv
+fi
+log "PATH line in /etc/profile.d/sbx-dotnet.sh and /etc/zsh/zshenv"

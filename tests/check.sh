@@ -95,7 +95,7 @@ policy_check() {
   fi
 }
 
-# main: the SDKs 10.0 and 8.0.428, ICU, the checked sha512, no invariant mode, a test solution and a web app from nuget.org
+# main: the SDKs 10.0 and 8.0.428, ICU, the checked sha512, no invariant mode, a test solution and a web app from nuget.org, a local and a global tool, the PATH line
 main_checks() {
   check "dotnet runs a 10.0 SDK" 'dotnet --version | grep -q "^10\.0\."'
   check "DOTNET_ROOT is /opt/dotnet" '[ "$DOTNET_ROOT" = /opt/dotnet ]'
@@ -117,6 +117,11 @@ main_checks() {
   check "the muxer is the 10.0 host" 'dotnet --info | grep -A1 "^Host:" | grep -q "Version: *10\.0\."'
   check "the muxer file is the 10.0 one" 'grep -q "muxer from sdk 10\.0\." /var/log/sbx-dotnet.log'
   check "the EOL channel is logged" 'grep -q "warning: 8.0 is eol" /var/log/sbx-dotnet.log'
+  check "a local tool runs" 'dotnet tool restore && dotnet ef --version | grep -q "^10\.0\."'
+  check "the PATH line is in zshenv once and in profile.d" \
+    '[ "$(grep -c "sbx-kit-dotnet: managed" /etc/zsh/zshenv)" -eq 1 ] && grep -q "sbx-kit-dotnet: managed" /etc/profile.d/sbx-dotnet.sh'
+  check "a global tool runs from zsh and a bash login shell" \
+    'dotnet tool update -g dotnet-ef --version "10.*" && zsh -c "cd / && dotnet ef --version" && bash -lc "cd / && dotnet ef --version"'
   # before the push, which must be blocked
   policy_check api.nuget.org:443
   check "a push to nuget.org fails at the proxy" \

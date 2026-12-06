@@ -32,7 +32,7 @@ capabilities:
       install:
         - command: /usr/local/bin/sbx-dotnet-install '${{ kit.args.sdkVersions }}'
           user: "0"
-          description: ICU from the apt archive, then each SDK of sdkVersions from the release metadata, sha512 checked; kept when already there
+          description: ICU from the apt archive, then each SDK of sdkVersions from the release metadata, sha512 checked, kept when already there; the muxer of the newest; removes the SDKs not in the list; ~/.dotnet/tools on PATH
 
   - type: com.docker.sandbox/agent-context@2
     config:
@@ -41,10 +41,10 @@ capabilities:
 
         - The project file chose the SDKs at create time. `dotnet --list-sdks` lists them; the newest is the default.
           `DOTNET_ROOT=/opt/dotnet`, and `dotnet` is on `PATH`.
-        - A repo with a `global.json` picks another SDK of the list. A `global.json` that names an SDK which is not
-          installed fails the command: nothing downloads an SDK while you work, the SDK hosts are open only at create
-          time. Report the missing SDK (a change of the project file's `sdkVersions` and a new sandbox), do not install
-          an SDK by hand.
+        - A repo with a `global.json` picks another SDK of the list. A `global.json` that names no installed SDK after
+          its `rollForward` (the default `latestPatch` accepts a higher patch of the same feature band) fails the
+          command: nothing downloads an SDK while you work, the SDK hosts are open only at create time. Report the
+          missing SDK (a change of the project file's `sdkVersions` and a new sandbox), do not install an SDK by hand.
         - nuget.org (`api.nuget.org`) is the only feed, and a restore reads from it. A 403 from the proxy means there is
           no rule for that host: report the host, do not work around it. A `dotnet nuget push` is blocked on purpose.
         - Local tools: `dotnet tool restore` restores the tools of the manifest only, a project needs `dotnet restore`
@@ -54,8 +54,8 @@ capabilities:
           `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT`.
         - Testcontainers needs the kit `sbx-kit-docker` in the project file. A container image from
           `mcr.microsoft.com` needs `sbx-kit-docker` v0.2.0 or newer.
-        - `/var/log/sbx-dotnet.log` holds the log of the kit's install hook: the ICU package, each resolved SDK, the
-          sha512 result, kept and pruned SDKs.
+        - `/var/log/sbx-dotnet.log` holds the log of the kit's install hook: the ICU package, each resolved SDK and its
+          runtime, the sha512 result, kept and pruned SDKs, and the reason of a failed install.
 
   - type: com.docker.sandbox/network-policy@2
     config:

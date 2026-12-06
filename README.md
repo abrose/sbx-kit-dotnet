@@ -14,11 +14,11 @@ file picks the SDKs through a kit arg.
   `/opt/dotnet`. An SDK that is already there is kept. No sha512, a mismatch or a file on another host: no install, the
   create fails with the reason in the log.
 - **Smoke test:** after each install `dotnet --info` runs on the new SDK. A failure fails the create.
-- **One `DOTNET_ROOT`:** all SDKs share `/opt/dotnet`. The newest SDK of the list is the default and supplies the
-  muxer (`dotnet`), because an older muxer cannot run a newer SDK. A `global.json` of a repo picks another SDK of the
-  list. The kit writes no `global.json`.
-- **Prune:** an SDK that is not in the list is removed with the runtimes and packs that no remaining SDK brings. A
-  sandbox from a template with a changed list ends with exactly that list.
+- **One `DOTNET_ROOT`:** all SDKs share `/opt/dotnet`. The newest SDK of the list is the default. The muxer
+  (`dotnet`) and its license files come from the newest SDK the hook has installed, as Microsoft's installers do; a
+  shorter list keeps it. A `global.json` of a repo picks another SDK of the list. The kit writes no `global.json`.
+- **Prune:** an SDK that is not in the list is removed with the runtimes, packs and workload manifests that no
+  remaining SDK brings. A sandbox from a template with a changed list ends with exactly that list.
 - **Tools on `PATH`:** `~/.dotnet/tools` goes on `PATH` for zsh (a line with a kit marker in `/etc/zsh/zshenv`, once)
   and for bash login shells (`/etc/profile.d/sbx-dotnet.sh`). A global tool such as `dotnet-ef` runs there. A plain
   `sh -c` reads neither file: use the full path `~/.dotnet/tools/<tool>`.
@@ -31,7 +31,8 @@ file picks the SDKs through a kit arg.
 
 A channel (`10.0`) takes the newest SDK of it at each create. An exact SDK version (`10.0.404`) keeps one SDK: it is the
 pin for a project that needs one. An EOL channel installs with a warning line in the log. Entries older than 8.0, an
-unknown channel or an unknown version fail the create before any download.
+unknown channel, an unknown version or a channel whose newest SDK is a preview fail the create before any SDK
+download.
 
 ## Use it
 
@@ -92,6 +93,11 @@ Notes from the build:
   looks for the library with `find /usr/lib -name 'libicuuc.so.*'`.
 - `dotnet tool restore` restores the tools only. A project needs `dotnet restore` before `dotnet ef`, or the command
   fails with `NETSDK1004`.
+- Every 10.0 SDK tarball (10.0.1xx to 10.0.4xx) brings the workload manifests of the band `sdk-manifests/10.0.100`,
+  each with the versions of its own release (10.0.401: `10.0.112`, 10.0.404: `10.0.115`). The hook merges and prunes
+  them per version folder, `sdk-manifests/<band>/<id>/<version>`, so an SDK update on a template create gets its own
+  manifests.
+- A failed install logs its reason; a failure the hook does not expect logs `error: line <n>: <command> failed`.
 
 ## Limits
 
@@ -116,7 +122,7 @@ bash tests/check.sh boot
 
 | Mode | Sandbox | What it proves | Time (2026-12-06) |
 |---|---|---|---|
-| `main` | `check-dotnet` | SDKs 10.0 and 8.0, ICU, a checked sha512, no invariant mode, a test solution and a web app with packages from nuget.org, `global.json`, the muxer, the EOL warning, a local and a global tool in zsh and bash, the policy log, a 403 for a push, stop and start, a template run that downloads nothing and prunes 8.0, failing creates, the agent context | ~150 s |
+| `main` | `check-dotnet` | SDKs 10.0 and 8.0, ICU, a checked sha512, no invariant mode, a test solution and a web app with packages from nuget.org, `global.json`, the muxer, the EOL warning, a local and a global tool in zsh and bash, the policy log, a 403 for a push, stop and start, a template run that downloads nothing, prunes 8.0 and still builds with 10.0, failing creates, the agent context | ~150 s |
 | `boot` | `check-dotnet-boot` | an EF Core migration and a Testcontainers test on PostgreSQL, with the local `../../sbx-kit-docker` beside this kit | ~40 s |
 
 - Each mode creates its sandbox from a file in `tests/` on the base image `sbx-stack-base`, asserts with `sbx exec`,

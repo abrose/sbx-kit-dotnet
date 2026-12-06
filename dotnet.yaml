@@ -9,7 +9,7 @@ args:
   sdkVersions:
     default: "10.0"
     pattern: '^[0-9]+\.[0-9]+(\.[0-9]{3})?(,[0-9]+\.[0-9]+(\.[0-9]{3})?)*$'
-    description: "Comma list of .NET SDKs: a channel (10.0) takes the newest SDK of it, an exact SDK version (10.0.404) keeps one. The first is the default"
+    description: "Comma list of .NET SDKs: a channel (10.0) takes the newest SDK of it, an exact SDK version (10.0.404) keeps one. The newest is the default"
   dotnetRoot:
     default: /opt/dotnet
     enum: [/opt/dotnet]

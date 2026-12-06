@@ -178,6 +178,15 @@ install_muxer() {
   log "muxer from sdk $2"
 }
 
+# discard <path relative to the root>: one rename into the run's temp dir, which the exit trap (or the next run)
+# deletes. rm -rf of a big folder removes the deepest entries first, so a kill would leave a partial folder under
+# its name; a rename is one step. The relative path under prune/ keeps the names unique.
+discard() {
+  [ -e "${root:?}/$1" ] || return 0
+  mkdir -p "$tmp/prune/${1%/*}"
+  mv "$root/$1" "$tmp/prune/$1"
+}
+
 # prune <sdk>...: removes every SDK that is not in the list, with its record, then each path of its record that no
 # record of a listed SDK names (two SDKs can share a runtime). Order, for a kill: the marker first, the record last.
 # A run that is killed in between sees the record of an SDK that is not listed and finishes the work; if the SDK is
@@ -194,11 +203,11 @@ prune() {
   while IFS= read -r v; do
     [ -n "$v" ] || continue
     case " $* " in *" $v "*) continue ;; esac
-    rm -rf "${root:?}/sdk/$v"
+    discard "sdk/$v"
     if [ -f "$root/.sbx-sdk-$v" ]; then
       while IFS= read -r p; do
         case $p in '' | /* | *..*) continue ;; esac
-        grep -qxF -- "$p" <<<"$live" || rm -rf "${root:?}/$p"
+        grep -qxF -- "$p" <<<"$live" || discard "$p"
       done <"$root/.sbx-sdk-$v"
       rm -f "$root/.sbx-sdk-$v"
     fi

@@ -107,6 +107,9 @@ main_checks() {
   check "ICU is installed and logged" \
     'grep -q "installed icu libicu" /var/log/sbx-dotnet.log && [ -n "$(find /usr/lib -name "libicuuc.so.*" -print -quit)" ]'
   check "the log has a checked sha512" 'grep -q "sha512 ok 10\.0\." /var/log/sbx-dotnet.log'
+  check "the log names each resolved SDK and its runtime" \
+    'grep -q "resolved 10\.0: sdk 10\.0\.[0-9]*, runtime 10\.0\.[0-9]*$" /var/log/sbx-dotnet.log &&
+     grep -q "resolved 8\.0\.428: sdk 8\.0\.428, runtime 8\.0\.[0-9]*$" /var/log/sbx-dotnet.log'
   check "dotnet runs without the invariant mode" \
     '[ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-}" ] && dotnet --info >/dev/null'
   check "dotnet test passes (restore from nuget.org, de-DE through ICU)" 'dotnet test Probe.slnx'
@@ -131,13 +134,14 @@ main_checks() {
     'env PATH=/usr/local/bin:/usr/bin:/bin zsh -c "cd / && dotnet ef --version"'
   check "a global tool runs from a bash login shell (profile.d)" 'bash -lc "cd / && dotnet ef --version"'
   check "the agent context names the SDK list and the feed, CLAUDE.md names the kit" \
-    'grep -q "dotnet --list-sdks" ~/.claude/kits-agent-context/sbx-kit-dotnet.md && grep -q "sbx-kit-dotnet" ~/.claude/CLAUDE.md'
+    'grep -q "dotnet --list-sdks" ~/.claude/kits-agent-context/sbx-kit-dotnet.md &&
+     grep -q api.nuget.org ~/.claude/kits-agent-context/sbx-kit-dotnet.md && grep -q "sbx-kit-dotnet" ~/.claude/CLAUDE.md'
   # before the push, which must be blocked
   policy_check api.nuget.org:443
   check "a push to nuget.org fails at the proxy" \
     '[ "$(curl -s -o /dev/null -w "%{http_code}" -X PUT https://api.nuget.org/v3/index.json)" = 403 ]'
 
-  # every start runs the hook again
+  # a start runs no install hook (only a create and a create from a template do): what the create installed stays
   for round in 1 2; do
     sbx stop "$name" >>"$log" 2>&1
     check "stop and start $round: dotnet, DOTNET_ROOT and the zshenv line intact" \
@@ -160,6 +164,10 @@ main_checks() {
     "[ \"\$(grep -c 'sha512 ok' /var/log/sbx-dotnet.log)\" -eq $n ] && grep -q 'kept icu libicu' /var/log/sbx-dotnet.log && grep -q 'kept sdk 10\.0\.' /var/log/sbx-dotnet.log"
   check "8.0.428 is pruned and one SDK is left" \
     'grep -q "pruned sdk 8.0.428" /var/log/sbx-dotnet.log && [ "$(dotnet --list-sdks | wc -l)" -eq 1 ] && ! dotnet --list-runtimes | grep -q " 8\.0\."'
+  check "the workload manifests of 8.0 are pruned with their band folder" '[ ! -e /opt/dotnet/sdk-manifests/8.0.100 ]'
+  # --list-sdks runs without any runtime: only a run of the SDK proves the prune left its runtime and packs
+  check "the remaining default is the 10.0 SDK" 'cd / && dotnet --version | grep -q "^10\.0\."'
+  check "the remaining SDK builds the solution" 'dotnet build Probe.slnx'
   check "the stale temp dir is gone" '! ls -d /opt/.sbx-dotnet.* 2>/dev/null'
   check "the zshenv line is still there once" '[ "$(grep -c "sbx-kit-dotnet: managed" /etc/zsh/zshenv)" -eq 1 ]'
   remove_sandbox

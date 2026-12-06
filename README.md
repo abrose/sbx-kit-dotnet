@@ -93,8 +93,9 @@ Notes from the build:
   looks for the library with `find /usr/lib -name 'libicuuc.so.*'`.
 - `dotnet tool restore` restores the tools only. A project needs `dotnet restore` before `dotnet ef`, or the command
   fails with `NETSDK1004`.
-- Every 10.0 SDK tarball (10.0.1xx to 10.0.4xx) brings the workload manifests of the band `sdk-manifests/10.0.100`,
-  each with the versions of its own release (10.0.401: `10.0.112`, 10.0.404: `10.0.115`). The hook merges and prunes
+- SDK tarballs of one channel bring the same workload manifest band, each with the manifest versions of its own
+  release: 10.0.401 and 10.0.404 both bring `sdk-manifests/10.0.100` (`10.0.112` and `10.0.115`), 8.0.100 and
+  8.0.428 both bring `sdk-manifests/8.0.100`. The hook merges and prunes
   them per version folder, `sdk-manifests/<band>/<id>/<version>`, so an SDK update on a template create gets its own
   manifests.
 - A failed install logs its reason; a failure the hook does not expect logs `error: line <n>: <command> failed`.

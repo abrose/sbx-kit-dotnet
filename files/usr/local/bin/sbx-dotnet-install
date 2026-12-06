@@ -117,8 +117,8 @@ resolve() {
 
 # versioned_paths <extract dir>: one path per line, relative to the root, for every versioned folder of the SDK's
 # host, runtimes, packs, templates and workload manifests. A manifest is versioned one level below its feature band
-# (sdk-manifests/<band>/<id>/<version>): every SDK of a channel brings the same band (10.0.100 for 10.0.1xx to
-# 10.0.4xx), each with the manifest versions of its own release. Microsoft's installers lay them side by side.
+# (sdk-manifests/<band>/<id>/<version>): SDKs of one channel bring the same band (10.0.401 and 10.0.404 both bring
+# 10.0.100), each with the manifest versions of its own release. Microsoft's installers lay them side by side.
 versioned_paths() {
   local x=$1 p src
   for p in "$x/host/fxr" "$x/templates" "$x"/sdk-manifests/*/* "$x"/shared/* "$x"/packs/*; do

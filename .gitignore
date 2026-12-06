@@ -1,0 +1,6 @@
+scratchpad/
+.superpowers/
+bin/
+obj/
+# the kit's own scripts live in a folder named bin
+!/files/usr/local/bin/

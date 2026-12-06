@@ -1,0 +1,12 @@
+schemaVersion: "1"
+agent: sbx-kit-claude
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+  - source: ..
+    args:
+      sdkVersions: "10.0"
+sandboxOptions:
+  template: sbx-stack-base:0               # the base image, loaded by build.sh in sbx-stack-base
+  pullPolicy: never
+  skills: "off"
+workspace: ./app

@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# sbx-dotnet-install <sdkVersions>: the install hook of sbx-kit-dotnet, as root.
+# Installs ICU from the apt archive (the base image has none), then resolves each entry of the comma list through
+# the .NET release metadata, downloads the SDK, checks its sha512 and merges it into /opt/dotnet. An SDK that is
+# already there is kept. Any failure exits non-zero, so the create fails: an SDK of unknown content is never
+# installed.
+set -euo pipefail
+
+versions=${1:?usage: sbx-dotnet-install <sdkVersions>}
+
+meta_host=builds.dotnet.microsoft.com
+meta_url=https://$meta_host/dotnet/release-metadata/releases-index.json
+root=/opt/dotnet
+log_file=/var/log/sbx-dotnet.log
+tmp=
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$log_file" >&2; }
+
+die() {
+  log "error: $*"
+  exit 1
+}
+
+cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; }
+trap cleanup EXIT
+
+# the agent's hooks write to the same log
+touch "$log_file"
+chown 0:1000 "$log_file"
+chmod 0664 "$log_file"
+
+# a run that was killed leaves its temp dir behind
+rm -rf /opt/.sbx-dotnet.*
+tmp=$(mktemp -d /opt/.sbx-dotnet.XXXXXX)
+
+# ICU: the base image has none, and dotnet aborts without it. Keep the one that is there, else the newest
+# libicu<N> of the apt archive. The library is looked up on disk: the base image has no /etc/ld.so.cache, so
+# ldconfig -p fails until a package install runs ldconfig.
+install_icu() {
+  local path pkg out
+  path=$(find /usr/lib /lib -name 'libicuuc.so.*' -print -quit 2>/dev/null)
+  if [ -n "$path" ]; then
+    pkg=$(dpkg -S "$path" 2>/dev/null || true)
+    pkg=${pkg%%:*}
+    log "kept icu ${pkg:-unknown}"
+    return
+  fi
+  export DEBIAN_FRONTEND=noninteractive
+  out=$(apt-get update -q 2>&1) || die "apt-get update failed: $(tail -1 <<<"$out")"
+  pkg=$(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | sort -V | tail -1)
+  [ -n "$pkg" ] || die "no libicu package in the apt archive"
+  out=$(apt-get install -y -q --no-install-recommends "$pkg" 2>&1) ||
+    die "apt-get install $pkg failed: $(tail -1 <<<"$out")"
+  log "installed icu $pkg"
+}
+
+# resolve <entry>: sets sdk, url and hash of the entry's linux-arm64 SDK tarball. A channel (10.0) takes the
+# latest-sdk of the index; an exact SDK version (10.0.404) needs a release without a pre-release suffix.
+resolve() {
+  local entry=$1 channel row phase releases_url exact=false sel host
+  local a b c
+  IFS=. read -r a b c <<<"$entry"
+  channel=$a.$b
+  [ -z "$c" ] || exact=true
+  row=$(jq -c --arg c "$channel" '[.["releases-index"][] | select(.["channel-version"] == $c)][0] // empty' \
+    <<<"$index") || die "the release index is not JSON"
+  [ -n "$row" ] || die "no SDK for $entry"
+  [ "$(printf '%s\n%s\n' "$channel" 8.0 | sort -V | head -1)" = 8.0 ] || die "$entry is older than 8.0"
+  phase=$(jq -r '.["support-phase"] // ""' <<<"$row")
+  [ "$phase" != eol ] || log "warning: $channel is eol"
+  if [ "$exact" = true ]; then
+    sdk=$entry
+  else
+    sdk=$(jq -r '.["latest-sdk"] // ""' <<<"$row")
+  fi
+  [ -n "$sdk" ] || die "no SDK for $entry"
+  releases_url=$(jq -r '.["releases.json"] // ""' <<<"$row")
+  host=${releases_url#https://}
+  host=${host%%/*}
+  [ "$host" = "$meta_host" ] || die "the release list of $channel is on $host, not on $meta_host"
+  if [ ! -s "$tmp/releases-$channel.json" ]; then
+    curl -fsS --retry 3 -o "$tmp/releases-$channel.json" "$releases_url" ||
+      die "the release list of $channel is unreachable"
+  fi
+  sel=$(jq -c --arg s "$sdk" --argjson exact "$exact" '[.releases[]
+    | select(($exact | not) or (.["release-version"] | contains("-") | not))
+    | .sdks[]? | select(.version == $s)
+    | .files[]? | select(.rid == "linux-arm64" and (.name | startswith("dotnet-sdk")) and (.name | endswith(".tar.gz")))
+    ][0] // empty' "$tmp/releases-$channel.json") || die "the release list of $channel is not JSON"
+  [ -n "$sel" ] || die "no SDK for $entry"
+  url=$(jq -r '.url // ""' <<<"$sel")
+  hash=$(jq -r '.hash // ""' <<<"$sel" | tr '[:upper:]' '[:lower:]')
+  host=${url#https://}
+  host=${host%%/*}
+  [[ $url == https://$meta_host/* ]] || die "the download of $sdk is on $host, not on $meta_host"
+  [[ $hash =~ ^[0-9a-f]{128}$ ]] || die "no sha512 for $sdk, not installed"
+}
+
+# merge <extract dir>: every versioned folder of the SDK's host, runtimes, packs, templates and manifests that
+# /opt/dotnet lacks. Nothing is overwritten. The folders move, not copy: one rename each, on the same file system.
+merge() {
+  local x=$1 p rel src dest
+  for p in "$x/host/fxr" "$x/templates" "$x/sdk-manifests" "$x"/shared/* "$x"/packs/*; do
+    [ -d "$p" ] || continue
+    rel=${p#"$x"/}
+    mkdir -p "$root/$rel"
+    for src in "$p"/*; do
+      [ -d "$src" ] || continue
+      dest=$root/$rel/${src##*/}
+      [ -e "$dest" ] || mv "$src" "$dest"
+    done
+  done
+}
+
+# install_sdk <sdk> <url> <sha512>
+install_sdk() {
+  local sdk=$1 url=$2 want=$3 work got x out
+  if [ -d "$root/sdk/$sdk" ]; then
+    log "kept sdk $sdk"
+    return
+  fi
+  work=$tmp/$sdk
+  mkdir -p "$work"
+  log "download sdk $sdk from $meta_host"
+  curl -fsSL --retry 3 -o "$work/sdk.tar.gz" "$url" || die "download failed for $sdk"
+  got=$(sha512sum "$work/sdk.tar.gz" | cut -d' ' -f1)
+  [ "$got" = "$want" ] || die "sha512 mismatch for $sdk: want $want, got $got"
+  log "sha512 ok $sdk"
+  x=$work/x
+  mkdir "$x"
+  # root owns the SDK, whatever owner the archive names; nobody else may write to it
+  tar -xzf "$work/sdk.tar.gz" -C "$x" --no-same-owner
+  chmod -R go-w "$x"
+  [ -d "$x/sdk/$sdk" ] || die "the archive of $sdk has no sdk/$sdk folder"
+  # the smoke test runs the SDK with its own muxer and runtime, before anything is merged
+  out=$(cd / && DOTNET_ROOT=$x DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 "$x/dotnet" --info 2>&1) ||
+    die "smoke test failed for $sdk: $(tail -1 <<<"$out")"
+  mkdir -p "$root/sdk"
+  merge "$x"
+  # the first SDK brings the muxer (Task 3 makes it the newest)
+  if [ ! -e "$root/dotnet" ]; then
+    cp -a "$x/dotnet" "$x/LICENSE.txt" "$x/ThirdPartyNotices.txt" "$root/"
+  fi
+  # the marker of a complete SDK, last
+  mv "$x/sdk/$sdk" "$root/sdk/$sdk"
+  log "installed sdk $sdk"
+  rm -rf "$work"
+}
+
+install_icu
+
+IFS=, read -ra listed <<<"$versions"
+entries=()
+seen=,
+for entry in "${listed[@]}"; do
+  case $seen in
+    *",$entry,"*) ;;
+    *)
+      entries+=("$entry")
+      seen="$seen$entry,"
+      ;;
+  esac
+done
+
+index=$(curl -fsS --retry 3 "$meta_url") || die "the release index is unreachable"
+sdk=
+url=
+hash=
+sdks=()
+urls=()
+hashes=()
+# the whole list is resolved before any download
+for entry in "${entries[@]}"; do
+  resolve "$entry"
+  sdks+=("$sdk")
+  urls+=("$url")
+  hashes+=("$hash")
+done
+
+mkdir -p "$root"
+for i in "${!sdks[@]}"; do
+  install_sdk "${sdks[$i]}" "${urls[$i]}" "${hashes[$i]}"
+done
+
+[ -x "$root/dotnet" ] || die "$root/dotnet is missing"
+ln -sfn "$root/dotnet" /usr/local/bin/dotnet
+log "dotnet -> $root/dotnet"

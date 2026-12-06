@@ -1,0 +1,44 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: .NET
+description: .NET SDKs for sbx-stack sandboxes, chosen at create time. Of use when the agent builds or tests a .NET project, or a dotnet command fails
+kind: mixin
+version: "0.1.0"
+
+args:
+  sdkVersions:
+    default: "10.0"
+    pattern: '^[0-9]+\.[0-9]+(\.[0-9]{3})?(,[0-9]+\.[0-9]+(\.[0-9]{3})?)*$'
+    description: "Comma list of .NET SDKs: a channel (10.0) takes the newest SDK of it, an exact SDK version (10.0.404) keeps one. The first is the default"
+  dotnetRoot:
+    default: /opt/dotnet
+    enum: [/opt/dotnet]
+    description: Sets DOTNET_ROOT in the sandbox; not meant to change
+    env: DOTNET_ROOT
+  telemetryOptOut:
+    default: "1"
+    enum: ["1"]
+    description: Sets DOTNET_CLI_TELEMETRY_OPTOUT in the sandbox; not meant to change
+    env: DOTNET_CLI_TELEMETRY_OPTOUT
+  revocationMode:
+    default: offline
+    enum: [offline]
+    description: Sets NUGET_CERT_REVOCATION_MODE in the sandbox; not meant to change
+    env: NUGET_CERT_REVOCATION_MODE
+
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: /usr/local/bin/sbx-dotnet-install '${{ kit.args.sdkVersions }}'
+          user: "0"
+          description: ICU from the apt archive, then each SDK of sdkVersions from the release metadata, sha512 checked; kept when already there
+
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      install:
+        allow:
+          - hosts: [builds.dotnet.microsoft.com]          # the release metadata and the SDK tarballs
+            methods: [GET, HEAD]
+          - hosts: [deb.debian.org, dhi.io]               # ICU from the apt sources of the base image
+            methods: [GET, HEAD]

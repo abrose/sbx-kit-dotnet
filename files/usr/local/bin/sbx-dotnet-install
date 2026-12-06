@@ -138,24 +138,24 @@ install_sdk() {
     die "smoke test failed for $sdk: $(tail -1 <<<"$out")"
   mkdir -p "$root/sdk"
   merge "$x"
+  # the muxer of the newest SDK, before the marker: a kill in between re-runs the SDK, so the marker means
+  # "complete, including the muxer". A kept newest SDK has its muxer in place from the run that installed it.
+  [ "$sdk" != "$newest" ] || install_muxer "$x" "$sdk"
   # the marker of a complete SDK, last
   mv "$x/sdk/$sdk" "$root/sdk/$sdk"
   log "installed sdk $sdk"
-  # the newest SDK keeps its extract dir: install_muxer copies the muxer from it
-  [ "$sdk" = "$newest" ] || rm -rf "$work"
+  rm -rf "$work"
 }
 
-# install_muxer: the muxer files of the newest SDK of the list, when that SDK was downloaded in this run. A kept
-# newest SDK has its muxer in place from the run that installed it. Each file is copied to a temp name in the root and
-# renamed onto the final name, so a kill never leaves a partial file.
+# install_muxer <extract dir> <sdk>: each file is copied to a temp name in the root and renamed onto the final name,
+# so a kill never leaves a partial file.
 install_muxer() {
-  local x=$tmp/$newest/x f
-  [ -d "$x" ] || return 0
+  local x=$1 f
   for f in dotnet LICENSE.txt ThirdPartyNotices.txt; do
     cp -a "$x/$f" "$root/.$f.sbx-new"
     mv -f "$root/.$f.sbx-new" "$root/$f"
   done
-  log "muxer from sdk $newest"
+  log "muxer from sdk $2"
 }
 
 install_icu
@@ -194,7 +194,6 @@ mkdir -p "$root"
 for i in "${!sdks[@]}"; do
   install_sdk "${sdks[$i]}" "${urls[$i]}" "${hashes[$i]}"
 done
-install_muxer
 
 [ -x "$root/dotnet" ] || die "$root/dotnet is missing"
 ln -sfn "$root/dotnet" /usr/local/bin/dotnet

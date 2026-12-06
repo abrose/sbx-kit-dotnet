@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The kit in a real sandbox. Usage: tests/check.sh [main | boot]
 #   main  check-dotnet: .NET SDKs and ICU from the release metadata, repeat runs, a template, failing creates
+#   boot  check-dotnet-boot: a Testcontainers PostgreSQL test with an EF Core migration, with ../../sbx-kit-docker
 # The single-quoted check commands expand in the sandbox's shell, in the workspace, not here.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -14,6 +15,10 @@ case $mode in
   main)
     name=check-dotnet
     env_file=$repo/tests/sbxenv.yaml
+    ;;
+  boot)
+    name=check-dotnet-boot
+    env_file=$repo/tests/sbxenv-boot.yaml
     ;;
   *)
     echo "usage: tests/check.sh [main | boot]" >&2
@@ -181,6 +186,15 @@ bad_create() {
   sbx env rm --force --no-input --name check-dotnet-bad "$env_file" >>"$log" 2>&1 || true
 }
 
+# boot: an EF Core migration and a Testcontainers PostgreSQL test, with sbx-kit-docker beside this kit. The workspace
+# is the Mac folder: the build and the generated migration go to a copy.
+boot_checks() {
+  check "a migration is made and the Testcontainers test applies it" \
+    'rm -rf /tmp/boot && cp -R . /tmp/boot && cd /tmp/boot && dotnet tool restore &&
+     dotnet restore && dotnet ef migrations add Init && dotnet test'
+  policy_check api.nuget.org:443
+}
+
 mac "the kit is valid" sbx kit validate "$repo"
 # sbx keeps the policy log of a removed sandbox under its name: only entries after this create count.
 since=$(date +%Y-%m-%dT%H:%M:%S)
@@ -193,6 +207,6 @@ if [ "$fails" -ne 0 ]; then
 fi
 
 remove_sandbox
-mac "no sandbox check-dotnet is left" sh -c '! sbx ls 2>/dev/null | grep -qw check-dotnet'
+mac "no sandbox $name is left" sh -c '! sbx ls 2>/dev/null | grep -qw "$1"' _ "$name"
 
 [ "$fails" -eq 0 ]

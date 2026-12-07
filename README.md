@@ -22,6 +22,10 @@ file picks the SDKs through a kit arg.
 - **Tools on `PATH`:** `~/.dotnet/tools` goes on `PATH` for zsh (a line with a kit marker in `/etc/zsh/zshenv`, once)
   and for bash login shells (`/etc/profile.d/sbx-dotnet.sh`). A global tool such as `dotnet-ef` runs there. A plain
   `sh -c` reads neither file: use the full path `~/.dotnet/tools/<tool>`.
+- **`dnx`:** the `dnx` script of the newest SDK comes with the muxer to `/opt/dotnet/dnx`, linked as
+  `/usr/local/bin/dnx` for every shell. `dnx <package>` runs a tool from nuget.org without an install. The script
+  always takes the newest SDK and ignores a `global.json`. A newest SDK older than 10.0 gets no `dnx`. A sandbox from
+  a template of kit 0.1.0 keeps its newest SDK without the script: `dnx` comes with the next SDK install.
 - **Environment:** `DOTNET_ROOT`, `DOTNET_CLI_TELEMETRY_OPTOUT=1`, `NUGET_CERT_REVOCATION_MODE=offline` and
   `DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=1`, through fixed args. Telemetry and the online revocation lookup would be
   blocked requests at the proxy. The first `dotnet` run of each user checks the workloads of the SDK root; the agent
@@ -30,7 +34,7 @@ file picks the SDKs through a kit arg.
 - **Agent context:** the agent learns the installed SDKs, the `global.json` rule, the feed, the tool paths and what a
   403 of the proxy means.
 - **Log:** `/var/log/sbx-dotnet.log`: the ICU package, each resolved SDK and runtime, the sha512 result, the SDK of the
-  muxer, kept and pruned SDKs, a warning for an EOL channel.
+  muxer, the `dnx` link or why there is none, kept and pruned SDKs, a warning for an EOL channel.
 
 A channel (`10.0`) takes the newest SDK of it at each create. An exact SDK version (`10.0.404`) keeps one SDK: it is the
 pin for a project that needs one. An EOL channel installs with a warning line in the log. Entries older than 8.0, an
@@ -103,6 +107,8 @@ Notes from the build:
   them per version folder, `sdk-manifests/<band>/<id>/<version>`, so an SDK update on a template create gets its own
   manifests.
 - A failed install logs its reason; a failure the hook does not expect logs `error: line <n>: <command> failed`.
+- `dnx dotnet-ef --version` prints the help of `dnx`: an option that `dnx` knows, right after the package id, goes to
+  `dnx` itself.
 
 ## Limits
 
@@ -115,6 +121,7 @@ Notes from the build:
 - **No change while the agent works:** an SDK that is not in the list needs a change of the project file and a new
   sandbox. No `dotnet-install.sh`.
 - **Feature bands:** no `10.0.4xx` entries.
+- **`dnx`:** only when the newest SDK of the list is 10.0 or newer.
 - **aarch64 only:** the sandboxes run on arm64 Macs.
 
 ## Check
@@ -125,9 +132,9 @@ bash tests/check.sh
 bash tests/check.sh boot
 ```
 
-| Mode | Sandbox | What it proves | Time (2026-12-06) |
+| Mode | Sandbox | What it proves | Time (2026-12-07) |
 |---|---|---|---|
-| `main` | `check-dotnet` | SDKs 10.0 and 8.0, ICU, a checked sha512, no invariant mode, a test solution and a web app with packages from nuget.org, `global.json`, the muxer, the EOL warning, a local and a global tool in zsh and bash, the policy log, a 403 for a push, stop and start, a template run that downloads nothing, prunes 8.0 and still builds with 10.0, failing creates, the agent context | ~150 s |
+| `main` | `check-dotnet` | SDKs 10.0 and 8.0, ICU, a checked sha512, no invariant mode, no workload warning on the first run, a test solution and a web app with packages from nuget.org, `global.json`, the muxer, the EOL warning, a local and a global tool in zsh and bash, `dnx` in sh, zsh and a pinned folder, the policy log, a 403 for a push, stop and start, a template run that downloads nothing, prunes 8.0 and still builds with 10.0, a template run with a list down to 8.0 (no `dnx`, the kept 10.0 muxer), failing creates, the agent context | ~130 s |
 | `boot` | `check-dotnet-boot` | an EF Core migration and a Testcontainers test on PostgreSQL, with the local `../../sbx-kit-docker` beside this kit | ~40 s |
 
 - Each mode creates its sandbox from a file in `tests/` on the base image `sbx-stack-base`, asserts with `sbx exec`,

@@ -2,11 +2,11 @@
 # sbx-dotnet-install <sdkVersions>: the install hook of sbx-kit-dotnet, as root.
 # Installs ICU from the apt archive (the base image has none), then resolves each entry of the comma list through
 # the .NET release metadata, downloads the SDK, checks its sha512 and merges it into /opt/dotnet. An SDK that is
-# already there is kept. The newest SDK the hook installs supplies the muxer /opt/dotnet/dotnet. After the installs,
-# it deletes (as root) every SDK of /opt/dotnet that is not in the list, with the folders that no listed SDK brings.
-# Last, it links /usr/local/bin/dotnet and puts ~/.dotnet/tools on PATH in /etc/profile.d/sbx-dotnet.sh and
-# /etc/zsh/zshenv. Any failure exits non-zero with a reason in the log, so the create fails: an SDK of unknown content
-# is never installed.
+# already there is kept. The newest SDK the hook installs supplies the muxer /opt/dotnet/dotnet and its dnx script.
+# After the installs, it deletes (as root) every SDK of /opt/dotnet that is not in the list, with the folders that no
+# listed SDK brings. Last, it links /usr/local/bin/dotnet, links /usr/local/bin/dnx when the newest SDK is 10.0 or
+# newer, and puts ~/.dotnet/tools on PATH in /etc/profile.d/sbx-dotnet.sh and /etc/zsh/zshenv. Any failure exits
+# non-zero with a reason in the log, so the create fails: an SDK of unknown content is never installed.
 set -Eeuo pipefail
 umask 022
 
@@ -194,14 +194,36 @@ install_sdk() {
 }
 
 # install_muxer <extract dir> <sdk>: each file is copied to a temp name in the root and renamed onto the final name,
-# so a kill never leaves a partial file.
+# so a kill never leaves a partial file. The dnx script (SDK 10.0 and newer, F52) comes with the muxer; an archive
+# without one deletes the old one, so dnx always matches the muxer.
 install_muxer() {
-  local x=$1 f
-  for f in dotnet LICENSE.txt ThirdPartyNotices.txt; do
+  local x=$1 f files=(dotnet LICENSE.txt ThirdPartyNotices.txt)
+  if [ -f "$x/dnx" ]; then
+    files+=(dnx)
+  else
+    rm -f "$root/dnx"
+  fi
+  for f in "${files[@]}"; do
     cp -a "$x/$f" "$root/.$f.sbx-new"
     mv -f "$root/.$f.sbx-new" "$root/$f"
   done
   log "muxer from sdk $2"
+}
+
+# link_dnx: /usr/local/bin/dnx for the dnx of the newest SDK. The script runs the newest SDK of --list-sdks, so a
+# newest SDK older than 10.0 (which has no dnx command) gets none, even when a kept 10.0 muxer left its dnx behind. A
+# newest SDK kept from an older kit version has no dnx file until the next SDK install.
+link_dnx() {
+  if [ "$(printf '%s\n%s\n' "$newest" 10.0 | sort -V | head -1)" != 10.0 ]; then
+    rm -f "$root/dnx" /usr/local/bin/dnx
+    log "no dnx: the newest sdk $newest is older than 10.0"
+  elif [ -x "$root/dnx" ]; then
+    ln -sfn "$root/dnx" /usr/local/bin/dnx
+    log "dnx -> $root/dnx"
+  else
+    rm -f /usr/local/bin/dnx
+    log "no dnx: sdk $newest came from an older kit version; dnx comes with the next sdk install"
+  fi
 }
 
 # discard <path relative to the root>: one rename into the run's temp dir, which the exit trap (or the next run)
@@ -303,6 +325,7 @@ prune "${sdks[@]}"
 [ -x "$root/dotnet" ] || die "$root/dotnet is missing"
 ln -sfn "$root/dotnet" /usr/local/bin/dotnet
 log "dotnet -> $root/dotnet"
+link_dnx
 
 # global tools: ~/.dotnet/tools on PATH. Every zsh reads /etc/zsh/zshenv (the agent's shell), a bash login shell reads
 # /etc/profile.d. The line holds $HOME unexpanded: each shell expands it for its own user. The zshenv line is added

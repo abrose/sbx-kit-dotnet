@@ -3,7 +3,7 @@ schemaVersion: "3"
 displayName: .NET
 description: .NET SDKs for sbx-stack sandboxes, chosen at create time. Of use when the agent builds or tests a .NET project, or a dotnet command fails
 kind: mixin
-version: "0.1.0"
+version: "0.2.0"
 
 args:
   sdkVersions:
@@ -37,7 +37,7 @@ capabilities:
       install:
         - command: /usr/local/bin/sbx-dotnet-install '${{ kit.args.sdkVersions }}'
           user: "0"
-          description: ICU from the apt archive, then each SDK of sdkVersions from the release metadata, sha512 checked, kept when already there; the muxer of the newest; removes the SDKs not in the list; ~/.dotnet/tools on PATH
+          description: ICU from the apt archive, then each SDK of sdkVersions from the release metadata, sha512 checked, kept when already there; the muxer and dnx of the newest; removes the SDKs not in the list; ~/.dotnet/tools on PATH
 
   - type: com.docker.sandbox/agent-context@2
     config:
@@ -55,6 +55,9 @@ capabilities:
         - Local tools: `dotnet tool restore` restores the tools of the manifest only, a project needs `dotnet restore`
           before `dotnet ef`. Global tools: `dotnet tool install -g <tool>` lands in `~/.dotnet/tools`, which zsh and bash
           login shells have on `PATH`. A plain `sh -c` does not: call `~/.dotnet/tools/<tool>` by its full path there.
+        - `dnx <package>` runs a .NET tool from nuget.org once, without an install (SDK 10.0 or newer). It always runs
+          with the newest SDK of the list and ignores a `global.json`. An option such as `--version` right after the
+          package id goes to `dnx` itself, not to the tool.
         - ICU is installed, so cultures behave as in the `mcr.microsoft.com/dotnet` images. Do not set
           `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT`.
         - Testcontainers needs the kit `sbx-kit-docker` in the project file. A container image from

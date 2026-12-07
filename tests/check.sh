@@ -138,9 +138,18 @@ main_checks() {
   check "a global tool runs from zsh (clean PATH, zshenv only)" \
     'env PATH=/usr/local/bin:/usr/bin:/bin zsh -c "cd / && dotnet ef --version"'
   check "a global tool runs from a bash login shell (profile.d)" 'bash -lc "cd / && dotnet ef --version"'
-  check "the agent context names the SDK list and the feed, CLAUDE.md names the kit" \
+  check "dnx is linked from the newest SDK" \
+    '[ "$(readlink /usr/local/bin/dnx)" = /opt/dotnet/dnx ] && [ "$(stat -c %u:%a /opt/dotnet/dnx)" = 0:755 ] &&
+     grep -q "dnx -> /opt/dotnet/dnx" /var/log/sbx-dotnet.log'
+  # No TTY, no --yes (F52). With stdin redirected, dotnetsay prints its stdin in the bubble and ignores its arguments.
+  check "dnx runs a tool from nuget.org in sh" 'cd / && echo sbx-sh | dnx dotnetsay | grep -q sbx-sh'
+  check "dnx runs from zsh (clean PATH)" \
+    'env PATH=/usr/local/bin:/usr/bin:/bin zsh -c "cd / && echo sbx-zsh | dnx dotnetsay" | grep -q sbx-zsh'
+  check "dnx takes the newest SDK in a folder pinned to 8.0.428" 'cd legacy && echo sbx-legacy | dnx dotnetsay | grep -q sbx-legacy'
+  check "the agent context names the SDK list, the feed and dnx, CLAUDE.md names the kit" \
     'grep -q "dotnet --list-sdks" ~/.claude/kits-agent-context/sbx-kit-dotnet.md &&
-     grep -q api.nuget.org ~/.claude/kits-agent-context/sbx-kit-dotnet.md && grep -q "sbx-kit-dotnet" ~/.claude/CLAUDE.md'
+     grep -q api.nuget.org ~/.claude/kits-agent-context/sbx-kit-dotnet.md && grep -q "sbx-kit-dotnet" ~/.claude/CLAUDE.md &&
+     grep -q "dnx" ~/.claude/kits-agent-context/sbx-kit-dotnet.md'
   # before the push, which must be blocked
   policy_check api.nuget.org:443
   check "a push to nuget.org fails at the proxy" \
@@ -175,6 +184,15 @@ main_checks() {
   check "the remaining SDK builds the solution" 'dotnet build Probe.slnx'
   check "the stale temp dir is gone" '! ls -d /opt/.sbx-dotnet.* 2>/dev/null'
   check "the zshenv line is still there once" '[ "$(grep -c "sbx-kit-dotnet: managed" /etc/zsh/zshenv)" -eq 1 ]'
+  check "dnx is still linked after the template run" '[ "$(readlink /usr/local/bin/dnx)" = /opt/dotnet/dnx ] && [ -x /opt/dotnet/dnx ]'
+  remove_sandbox
+
+  # A list shortened to 8.0: the 10.0 muxer stays (R14), its dnx must go, and the muxer runs the 8.0 SDK alone.
+  kit_args=(--kit-arg "sdkVersions=8.0.428")
+  create
+  check "a list down to 8.0.428 leaves no dnx and logs why" \
+    '! command -v dnx && [ ! -e /opt/dotnet/dnx ] && grep -q "no dnx: the newest sdk 8\.0\.428 is older than 10\.0" /var/log/sbx-dotnet.log'
+  check "the kept 10.0 muxer runs 8.0.428 as the default" 'cd / && [ "$(dotnet --version)" = 8.0.428 ]'
   remove_sandbox
   kit_args=()
   extra_files=()

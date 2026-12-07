@@ -113,11 +113,16 @@ main_checks() {
   check "dotnet runs without the invariant mode" \
     '[ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-}" ] && dotnet --info >/dev/null'
   check "dotnet test passes (restore from nuget.org, de-DE through ICU)" 'dotnet test Probe.slnx'
+  # F53: the first run of a root-owned SDK root checks workloads and warns; the marker goes, so this is a first run
+  check "the first dotnet new prints no workload warning" \
+    'rm -f ~/.dotnet/*.dotnetFirstUseSentinel && out=$(dotnet new console -o /tmp/first-run 2>&1) &&
+     ! printf "%s\n" "$out" | grep -q "verifying workloads"'
   check "the web app answers on a port" \
     'dotnet build -o /tmp/web Probe.Web >/dev/null && (ASPNETCORE_URLS=http://127.0.0.1:18080 dotnet /tmp/web/Probe.Web.dll & p=$!;
      for i in $(seq 1 40); do curl -s --noproxy "*" http://127.0.0.1:18080/ | grep -q probe && kill $p && exit 0; sleep 0.5; done; kill $p; exit 1)'
-  check "the telemetry opt-out and the revocation mode are set" \
-    '[ "$DOTNET_CLI_TELEMETRY_OPTOUT" = 1 ] && [ "$NUGET_CERT_REVOCATION_MODE" = offline ]'
+  check "the telemetry opt-out, the revocation mode and the workload check skip are set" \
+    '[ "$DOTNET_CLI_TELEMETRY_OPTOUT" = 1 ] && [ "$NUGET_CERT_REVOCATION_MODE" = offline ] &&
+     [ "$DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK" = 1 ]'
   check "exactly one 10.0 and one 8.0 SDK" \
     '[ "$(dotnet --list-sdks | grep -c "^10\.0\.")" -eq 1 ] && dotnet --list-sdks | grep -q "^8\.0\.428 "'
   check "the newest SDK is the default" 'cd / && dotnet --version | grep -q "^10\.0\."'

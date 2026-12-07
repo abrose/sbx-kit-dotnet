@@ -22,8 +22,11 @@ file picks the SDKs through a kit arg.
 - **Tools on `PATH`:** `~/.dotnet/tools` goes on `PATH` for zsh (a line with a kit marker in `/etc/zsh/zshenv`, once)
   and for bash login shells (`/etc/profile.d/sbx-dotnet.sh`). A global tool such as `dotnet-ef` runs there. A plain
   `sh -c` reads neither file: use the full path `~/.dotnet/tools/<tool>`.
-- **Environment:** `DOTNET_ROOT`, `DOTNET_CLI_TELEMETRY_OPTOUT=1` and `NUGET_CERT_REVOCATION_MODE=offline`, through
-  fixed args. Telemetry and the online revocation lookup would be blocked requests at the proxy.
+- **Environment:** `DOTNET_ROOT`, `DOTNET_CLI_TELEMETRY_OPTOUT=1`, `NUGET_CERT_REVOCATION_MODE=offline` and
+  `DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=1`, through fixed args. Telemetry and the online revocation lookup would be
+  blocked requests at the proxy. The first `dotnet` run of each user checks the workloads of the SDK root; the agent
+  cannot write to the root-owned `/opt/dotnet`, so the check fails and prints a warning. The kit installs no
+  workloads, so it skips the check.
 - **Agent context:** the agent learns the installed SDKs, the `global.json` rule, the feed, the tool paths and what a
   403 of the proxy means.
 - **Log:** `/var/log/sbx-dotnet.log`: the ICU package, each resolved SDK and runtime, the sha512 result, the SDK of the
@@ -61,6 +64,7 @@ newest commit of `main`.
 | `dotnetRoot` | `/opt/dotnet` | Sets `DOTNET_ROOT`. Not meant to change: schema 3 sets an env variable only through an arg |
 | `telemetryOptOut` | `"1"` | Sets `DOTNET_CLI_TELEMETRY_OPTOUT`. Not meant to change |
 | `revocationMode` | `offline` | Sets `NUGET_CERT_REVOCATION_MODE`. The NuGet signature check stays on, only the online revocation lookup is skipped. Not meant to change |
+| `skipWorkloadCheck` | `"1"` | Sets `DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK`. Without it, the agent's first `dotnet` command warns about workloads. Not meant to change |
 
 `--kit-arg sdkVersions=10.0,8.0` passes the comma list whole (sbx v0.55.0).
 

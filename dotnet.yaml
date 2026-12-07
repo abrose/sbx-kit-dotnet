@@ -25,6 +25,11 @@ args:
     enum: [offline]
     description: Sets NUGET_CERT_REVOCATION_MODE in the sandbox; not meant to change
     env: NUGET_CERT_REVOCATION_MODE
+  skipWorkloadCheck:
+    default: "1"
+    enum: ["1"]
+    description: Sets DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK in the sandbox; not meant to change
+    env: DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK
 
 capabilities:
   - type: com.docker.sandbox/lifecycle@1

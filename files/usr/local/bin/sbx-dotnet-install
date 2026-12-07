@@ -212,7 +212,8 @@ install_muxer() {
 
 # link_dnx: /usr/local/bin/dnx for the dnx of the newest SDK. The script runs the newest SDK of --list-sdks, so a
 # newest SDK older than 10.0 (which has no dnx command) gets none, even when a kept 10.0 muxer left its dnx behind. A
-# newest SDK kept from an older kit version has no dnx file until the next SDK install.
+# newest SDK kept from an older kit version has no dnx file until an SDK newer than it installs (a new patch of its
+# channel, or a template made with this kit version): an install that is not the newest brings no muxer.
 link_dnx() {
   if [ "$(printf '%s\n%s\n' "$newest" 10.0 | sort -V | head -1)" != 10.0 ]; then
     rm -f "$root/dnx" /usr/local/bin/dnx
@@ -222,7 +223,7 @@ link_dnx() {
     log "dnx -> $root/dnx"
   else
     rm -f /usr/local/bin/dnx
-    log "no dnx: sdk $newest came from an older kit version; dnx comes with the next sdk install"
+    log "no dnx: sdk $newest came from an older kit version; dnx comes when a newer sdk installs as the newest"
   fi
 }
 

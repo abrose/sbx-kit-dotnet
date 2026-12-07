@@ -25,7 +25,8 @@ file picks the SDKs through a kit arg.
 - **`dnx`:** the `dnx` script of the newest SDK comes with the muxer to `/opt/dotnet/dnx`, linked as
   `/usr/local/bin/dnx` for every shell. `dnx <package>` runs a tool from nuget.org without an install. The script
   always takes the newest SDK and ignores a `global.json`. A newest SDK older than 10.0 gets no `dnx`. A sandbox from
-  a template of kit 0.1.0 keeps its newest SDK without the script: `dnx` comes with the next SDK install.
+  a template of kit 0.1.0 keeps its newest SDK without the script: `dnx` comes when an SDK newer than that one
+  installs (a new patch of its channel), or with a template made with kit 0.2.0. Until then, `dotnet dnx` does the same.
 - **Environment:** `DOTNET_ROOT`, `DOTNET_CLI_TELEMETRY_OPTOUT=1`, `NUGET_CERT_REVOCATION_MODE=offline` and
   `DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=1`, through fixed args. Telemetry and the online revocation lookup would be
   blocked requests at the proxy. The first `dotnet` run of each user checks the workloads of the SDK root; the agent

@@ -57,13 +57,15 @@ capabilities:
           login shells have on `PATH`. A plain `sh -c` does not: call `~/.dotnet/tools/<tool>` by its full path there.
         - `dnx <package>` runs a .NET tool from nuget.org once, without an install (SDK 10.0 or newer). It always runs
           with the newest SDK of the list and ignores a `global.json`. An option such as `--version` right after the
-          package id goes to `dnx` itself, not to the tool.
+          package id goes to `dnx` itself, not to the tool. If `dnx` is missing and `dotnet --version` says 10.0 or
+          newer, `dotnet dnx <package>` does the same (it follows a `global.json`); the log says why there is no `dnx`.
         - ICU is installed, so cultures behave as in the `mcr.microsoft.com/dotnet` images. Do not set
           `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT`.
         - Testcontainers needs the kit `sbx-kit-docker` in the project file. A container image from
           `mcr.microsoft.com` needs `sbx-kit-docker` v0.2.0 or newer.
         - `/var/log/sbx-dotnet.log` holds the log of the kit's install hook: the ICU package, each resolved SDK and its
-          runtime, the sha512 result, kept and pruned SDKs, and the reason of a failed install.
+          runtime, the sha512 result, kept and pruned SDKs, the `dnx` link or why there is none, and the reason of a
+          failed install.
 
   - type: com.docker.sandbox/network-policy@2
     config:

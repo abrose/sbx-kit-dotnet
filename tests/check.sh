@@ -146,10 +146,10 @@ main_checks() {
   check "dnx runs from zsh (clean PATH)" \
     'env PATH=/usr/local/bin:/usr/bin:/bin zsh -c "cd / && echo sbx-zsh | dnx dotnetsay" | grep -q sbx-zsh'
   check "dnx takes the newest SDK in a folder pinned to 8.0.428" 'cd legacy && echo sbx-legacy | dnx dotnetsay | grep -q sbx-legacy'
-  check "the agent context names the SDK list, the feed and dnx, CLAUDE.md names the kit" \
+  check "the agent context names the SDK list, the feed and the dnx fallback, CLAUDE.md names the kit" \
     'grep -q "dotnet --list-sdks" ~/.claude/kits-agent-context/sbx-kit-dotnet.md &&
      grep -q api.nuget.org ~/.claude/kits-agent-context/sbx-kit-dotnet.md && grep -q "sbx-kit-dotnet" ~/.claude/CLAUDE.md &&
-     grep -q "dnx" ~/.claude/kits-agent-context/sbx-kit-dotnet.md'
+     grep -q "dotnet dnx" ~/.claude/kits-agent-context/sbx-kit-dotnet.md'
   # before the push, which must be blocked
   policy_check api.nuget.org:443
   check "a push to nuget.org fails at the proxy" \

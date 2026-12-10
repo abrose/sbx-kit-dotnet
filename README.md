@@ -47,13 +47,13 @@ download.
 ```yaml
 # sbxenv.yaml of a project
 kits:
-  - docker.io/docker/sbx-kit-claude:latest
+  - docker.io/sbx/claude:latest
   - source: git+https://github.com/OWNER/sbx-kit-dotnet.git   # newest commit of main; add #ref=<40-hex sha> to keep one
     args:
       sdkVersions: "10.0,8.0"    # the newest is the default
   - git+https://github.com/OWNER/sbx-kit-docker.git          # for Testcontainers
 sandboxOptions:
-  template: sbx-stack-base:0
+  template: sbx-stack-base:1
   pullPolicy: never
   skills: "off"
 ```

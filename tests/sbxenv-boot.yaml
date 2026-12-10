@@ -1,13 +1,13 @@
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 kits:
-  - docker.io/docker/sbx-kit-claude:latest
+  - docker.io/sbx/claude:latest
   - ..
   - source: ../../sbx-kit-docker                 # the local checkout beside this repo
     args:
       mirrorPort: "29597"                        # no mirror there: pulls go to Docker Hub, the owner's mirror stays untouched
 sandboxOptions:
-  template: sbx-stack-base:0               # the base image, loaded by build.sh in sbx-stack-base
+  template: sbx-stack-base:1              # the base image, loaded by build.sh in sbx-stack-base
   pullPolicy: never
   skills: "off"
 workspace: ./boot
